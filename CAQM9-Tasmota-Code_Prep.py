@@ -25,7 +25,7 @@
 # This script prepares the Tasmota codebase for ESP32 compilation
 # with custom modifications for the Claratech AQM9.
 
-VERSION = "v1.01"
+VERSION = "v1.02"
 
 import fileinput
 import sys
@@ -340,9 +340,102 @@ class TasmotaModifier:
 
         return True
 
+    def find_lib_folder(self, parent_dir, base_name):
+        """
+        Resolve a library folder by its base name, accounting for version
+        suffixes added in newer Tasmota releases.
+
+        Strategy:
+          1. Exact match first (backwards compatible, e.g. 'Adafruit_BusIO').
+          2. Otherwise, the first directory in parent_dir whose name begins
+             with '<base_name>-' (e.g. 'Adafruit_BusIO-1.17.4'). If multiple
+             match, the highest-sorting name wins (typically newest version).
+
+        Args:
+            parent_dir (str): Directory to search in.
+            base_name (str): Base folder name without any version suffix.
+
+        Returns:
+            str | None: Full path to the resolved folder, or None if not found.
+        """
+        exact = os.path.join(parent_dir, base_name)
+        if os.path.isdir(exact):
+            return exact
+
+        if not os.path.isdir(parent_dir):
+            return None
+
+        candidates = [
+            entry for entry in os.listdir(parent_dir)
+            if entry.startswith(base_name + "-")
+            and os.path.isdir(os.path.join(parent_dir, entry))
+        ]
+        if candidates:
+            return os.path.join(parent_dir, sorted(candidates)[-1])
+
+        return None
+
+    def move_lib_folder(self, source_parent, dest_parent, base_name):
+        """
+        Move a library folder from source_parent to dest_parent by base name.
+
+        Tolerates version-suffixed folder names at either side so the script
+        works with both the older Tasmota layout (e.g. 'Adafruit_BusIO') and
+        the newer layout (e.g. 'Adafruit_BusIO-1.17.4').
+
+        Args:
+            source_parent (str): Parent directory the folder is currently in.
+            dest_parent (str): Directory to move the folder into.
+            base_name (str): Base folder name without any version suffix.
+
+        Returns:
+            bool: True if a move occurred, False if it was already moved.
+
+        Raises:
+            ModificationError: If neither the source nor a previously moved
+                copy at the destination can be found, or if the move fails.
+        """
+        # Idempotency: if a matching folder already exists at the destination,
+        # consider this move already done. This also covers the case where a
+        # previous run moved the old, unsuffixed name.
+        existing_dest = self.find_lib_folder(dest_parent, base_name)
+        if existing_dest:
+            self.log(
+                f"Folder already moved (skipping): {os.path.basename(existing_dest)}",
+                "INFO",
+            )
+            return False
+
+        # Locate the source folder, accepting either the unsuffixed legacy name
+        # or any version-suffixed variant.
+        source = self.find_lib_folder(source_parent, base_name)
+        if not source:
+            raise ModificationError(
+                f"Source folder not found: {source_parent}/{base_name}"
+                f" (also tried '{base_name}-<version>' variants)"
+            )
+
+        try:
+            shutil.move(source, dest_parent)
+            self.moved_folders.append((source, dest_parent))
+
+            rel_source = os.path.relpath(source, self.base_path)
+            rel_dest = os.path.relpath(dest_parent, self.base_path)
+            self.log(f"Moved folder: {rel_source} -> {rel_dest}", "SUCCESS")
+            return True
+
+        except Exception as e:
+            raise ModificationError(f"Failed to move folder {source}: {e}")
+
     def move_folder(self, source, destination):
         """
         Move a folder from source to destination with tracking for rollback.
+
+        Note:
+            Prefer move_lib_folder() for Tasmota library moves so that
+            version-suffixed folder names (e.g. 'Adafruit_BusIO-1.17.4') are
+            handled transparently. This method is kept for cases where an
+            exact path is known.
 
         Args:
             source (str): Path to the source folder.
@@ -411,16 +504,19 @@ class TasmotaModifier:
             file_config = bp + "/Tasmota-master/tasmota/include/tasmota_configurations.h"
             file_tasmota = bp + "/Tasmota-master/tasmota/tasmota.ino"
 
-            folder_busio = bp + "/Tasmota-master/lib/lib_i2c/Adafruit_BusIO"
-            folder_sgp = bp + "/Tasmota-master/lib/lib_i2c/arduino-i2c-sgp41"
-            folder_sens = bp + "/Tasmota-master/lib/lib_i2c/Sensirion_Core"
+            # Parent directories for the library moves. Individual folder
+            # names are resolved at runtime via move_lib_folder() so that the
+            # script works with both the legacy unsuffixed names (e.g.
+            # 'Adafruit_BusIO') and the newer version-suffixed names shipped
+            # in current Tasmota releases (e.g. 'Adafruit_BusIO-1.17.4').
+            folder_src = bp + "/Tasmota-master/lib/lib_i2c"
             folder_dest = bp + "/Tasmota-master/lib/libesp32"
 
             # Step 1: Move library folders
             print("\n--- Step 1: Moving library folders ---")
-            self.move_folder(folder_busio, folder_dest)
-            self.move_folder(folder_sens, folder_dest)
-            self.move_folder(folder_sgp, folder_dest)
+            self.move_lib_folder(folder_src, folder_dest, "Adafruit_BusIO")
+            self.move_lib_folder(folder_src, folder_dest, "Sensirion_Core")
+            self.move_lib_folder(folder_src, folder_dest, "arduino-i2c-sgp41")
 
             # Step 2: Copy user config override
             print("\n--- Step 2: Copying user_config_override.h ---")
