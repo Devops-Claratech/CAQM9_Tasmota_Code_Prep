@@ -14,7 +14,7 @@ See [GNU GPL v3](https://www.gnu.org/licenses/gpl-3.0.html) for details.
 
 The Claratech AQM9 requires several modifications to the stock Tasmota firmware that cannot be achieved through runtime configuration alone. These include:
 
-1. **Library Relocation** - Certain I2C libraries (Adafruit_BusIO, Sensirion_Core, arduino-i2c-sgp41) must be moved from `lib_i2c` to `libesp32` for proper ESP32 compilation
+1. **Library Relocation** - Certain I2C libraries (Adafruit_BusIO, Sensirion_Core, arduino-i2c-sgp41) must be moved from `lib_i2c` to `libesp32` for proper ESP32 compilation. The script accepts both legacy unsuffixed folder names (e.g. `Adafruit_BusIO`) and the newer version-suffixed names used by current Tasmota releases (e.g. `Adafruit_BusIO-1.17.4`).
 2. **Buzzer Support** - The buzzer feature is disabled by default in Tasmota configurations and must be re-enabled
 3. ~~**Driver Toggle Behavior**~~ - *(DEPRECATED)* ~~Tasmota normally restarts when toggling I2C drivers or sensors; this is disabled for smoother operation~~
 4. ~~**Sensor Initialization**~~ - *(DEPRECATED)* ~~All I2C drivers are force-enabled on every boot to ensure consistent sensor detection~~
